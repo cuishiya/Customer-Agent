@@ -42,12 +42,24 @@ class DatabaseManager:
         self.logger = get_logger()
         # 初始化数据库
         self.init_db()
+        self.cleanup_orphaned_login_shops()
 
     def init_db(self):
         """初始化渠道信息"""
         channel_name = "pinduoduo"
         description = "拼多多"
         self.add_channel(channel_name, description)
+
+    def cleanup_orphaned_login_shops(self) -> int:
+        """清理旧版本删除账号后遗留的、由登录创建的空店铺。"""
+        with self.session_scope() as session:
+            shops = session.query(Shop).filter(
+                Shop.description == "由登录自动添加",
+                ~Shop.accounts.any(),
+            ).all()
+            for shop in shops:
+                session.delete(shop)
+            return len(shops)
 
 
     def get_session(self):
@@ -456,7 +468,7 @@ class DatabaseManager:
             return True
 
     def delete_account(self, channel_name: str, shop_id: str, user_id: str) -> bool:
-        """删除账号"""
+        """删除账号；店铺没有其他账号时一并删除店铺及知识库。"""
         with self.session_scope() as session:
             channel = self._get_channel(session, channel_name)
             if not channel:
@@ -467,7 +479,14 @@ class DatabaseManager:
             account = self._get_account_by_user_id(session, shop, user_id)
             if not account:
                 return False
-            session.delete(account)
+            other_account = session.query(Account.id).filter(
+                Account.shop_id == shop.id,
+                Account.id != account.id,
+            ).first()
+            if other_account:
+                session.delete(account)
+            else:
+                session.delete(shop)
             return True
 
     # 关键词相关操作

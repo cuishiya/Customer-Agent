@@ -348,8 +348,15 @@ class KnowledgeUI(QWidget):
         """加载店铺列表到下拉框"""
         self.shop_combo.clear()
         self._shop_cache.clear()
+        self._product_loaded = False
+        self._cs_loaded = False
+        self._last_cs_tags = ()
         shops = self.knowledge_service.get_all_shops()
         if not shops:
+            self.current_shop_id = None
+            self.product_table.setRowCount(0)
+            self.cs_table.setRowCount(0)
+            self.tag_combo.clear()
             self.shop_combo.addItem("请先在账号管理添加店铺")
             self.shop_combo.setItemData(0, None)
             return

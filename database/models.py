@@ -44,6 +44,8 @@ class Shop(Base):
     description = Column(String(255))
     channel = relationship("Channel", back_populates="shops")
     accounts = relationship("Account", back_populates="shop", cascade="all, delete-orphan")
+    product_knowledge = relationship("ProductKnowledge", back_populates="shop", cascade="all, delete-orphan")
+    customer_service_knowledge = relationship("CustomerServiceKnowledge", back_populates="shop", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<Shop(shop_id='{self.shop_id}', shop_name='{self.shop_name}')>"
@@ -103,7 +105,7 @@ class ProductKnowledge(Base):
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
     # 未成功提取时保持空；基本信息同步和降级均不能冒充成功提取。
     last_extracted_at = Column(DateTime, nullable=True)
-    shop = relationship("Shop", backref="product_knowledge")
+    shop = relationship("Shop", back_populates="product_knowledge")
 
     def __repr__(self):
         return f"<ProductKnowledge(goods_id='{self.goods_id}', goods_name='{self.goods_name}')>"
@@ -120,7 +122,7 @@ class CustomerServiceKnowledge(Base):
     enabled = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
-    shop = relationship("Shop", backref="customer_service_knowledge")
+    shop = relationship("Shop", back_populates="customer_service_knowledge")
 
     def __repr__(self):
         return f"<CustomerServiceKnowledge(title='{self.title}', enabled={self.enabled})>"

@@ -738,6 +738,7 @@ class UserManagerWidget(QFrame):
             "确认删除",
             f"确定要删除账号 '{account_data['username']}' 吗？\n"
             f"店铺：{account_data['shop_name']}\n"
+            "如果这是店铺的最后一个账号，该店铺及其知识库内容也会删除。\n"
             "此操作不可撤销！",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
