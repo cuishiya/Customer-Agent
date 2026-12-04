@@ -1,7 +1,8 @@
 import os
+import sqlite3
 from pathlib import Path
 import json
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.exc import SQLAlchemyError
@@ -42,7 +43,8 @@ class DatabaseManager:
         self.logger = get_logger()
         # 初始化数据库
         self.init_db()
-        self.cleanup_orphaned_login_shops()
+        if self.cleanup_orphaned_login_shops():
+            self._checkpoint_after_shop_deletion()
 
     def init_db(self):
         """初始化渠道信息"""
@@ -60,6 +62,20 @@ class DatabaseManager:
             for shop in shops:
                 session.delete(shop)
             return len(shops)
+
+    def _checkpoint_after_shop_deletion(self) -> None:
+        """Best-effort: make committed shop deletions visible in the main .db file."""
+        try:
+            with closing(sqlite3.connect(self.db_path, timeout=3)) as connection:
+                busy, _, _ = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if busy:
+                self.logger.warning("店铺删除已提交，但 WAL checkpoint 被其他连接阻塞")
+        except sqlite3.Error as exc:
+            # The deletion has already committed; a checkpoint failure must
+            # not turn a successful delete into a reported failure.
+            self.logger.warning(
+                f"店铺删除已提交，但 WAL checkpoint 失败: error_type={type(exc).__name__}"
+            )
 
 
     def get_session(self):
@@ -298,7 +314,8 @@ class DatabaseManager:
             if not shop:
                 return False
             session.delete(shop)
-            return True
+        self._checkpoint_after_shop_deletion()
+        return True
 
     # ==================== 账号相关操作 ====================
     def add_account(self, channel_name: str, shop_id: str, user_id: str, username: str, password: str, cookies: str = None) -> bool:
@@ -487,7 +504,9 @@ class DatabaseManager:
                 session.delete(account)
             else:
                 session.delete(shop)
-            return True
+        if not other_account:
+            self._checkpoint_after_shop_deletion()
+        return True
 
     # 关键词相关操作
     def add_keyword(self, keyword: str) -> bool:

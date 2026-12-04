@@ -6,6 +6,7 @@
 """
 from typing import List, Optional, Dict, Any
 from datetime import datetime
+import re
 from sqlalchemy import select, update, case, func, and_, or_
 from sqlalchemy.orm import Session
 import jieba
@@ -14,6 +15,50 @@ from database.models import Base, Channel, ProductKnowledge, CustomerServiceKnow
 from database.db_manager import db_manager
 
 logger = get_logger("KnowledgeService")
+
+_QUESTION_WORDS = {"哪里", "在哪", "怎么", "什么", "多少", "是否", "可以", "有没有"}
+_QUESTION_CHARS = set("在哪里怎么什么多少是否可以有没有的呢吗呀我你您")
+
+
+def _search_terms(query: str) -> tuple[dict[str, int], list[str]]:
+    """Build terms from each phrase, giving the first phrase the most weight."""
+    text = query.strip()[:100]
+    terms: dict[str, int] = {}
+    for phrase_index, phrase in enumerate(text.split()):
+        words = [word.strip() for word in jieba.cut_for_search(phrase)]
+        for run in re.findall(r"[\u4e00-\u9fff]+", phrase):
+            words.extend(run[index:index + 2] for index in range(len(run) - 1))
+        weight = 3 if phrase_index == 0 else 1
+        for word in words:
+            if len(word) >= 2 and word not in _QUESTION_WORDS:
+                terms[word] = max(terms.get(word, 0), weight)
+            if len(terms) >= 20:
+                break
+        if len(terms) >= 20:
+            break
+    if not terms:
+        terms = {text: 1}
+    chars = list(dict.fromkeys(
+        char for char in text if "\u4e00" <= char <= "\u9fff" and char not in _QUESTION_CHARS
+    ))[:12]
+    return terms, chars
+
+
+def _relevance(fields, terms: dict[str, int], chars: list[str]):
+    """Match any meaningful term, then rank by combined term/character overlap."""
+    term_matches = [or_(*(field.contains(term) for field in fields)) for term in terms]
+    score = sum(
+        (
+            case((matched, len(term) * 2 * weight), else_=0)
+            for (term, weight), matched in zip(terms.items(), term_matches)
+        ),
+        0,
+    )
+    score += sum(
+        (case((or_(*(field.contains(char) for field in fields)), 1), else_=0) for char in chars),
+        0,
+    )
+    return or_(*term_matches), score
 
 
 class KnowledgeService:
@@ -457,39 +502,27 @@ class KnowledgeService:
                     result["product_knowledge"] = [product]
             # 如果有关键词查询
             elif query and query.strip():
-                # 分词
-                words = jieba.cut_for_search(query.strip())
-                product_conditions = [ProductKnowledge.shop_id == db_shop_id]
-                cs_conditions = [
-                    CustomerServiceKnowledge.shop_id == db_shop_id,
-                    CustomerServiceKnowledge.enabled == True,
-                ]
-
-                # 对每个关键词添加 LIKE 条件
-                for word in words:
-                    if len(word.strip()) >= 2:  # 太短的词忽略
-                        product_conditions.append(
-                            or_(
-                                ProductKnowledge.goods_name.contains(word),
-                                ProductKnowledge.extracted_content.contains(word),
-                            )
-                        )
-                        cs_conditions.append(
-                            or_(
-                                CustomerServiceKnowledge.title.contains(word),
-                                CustomerServiceKnowledge.content.contains(word),
-                            )
-                        )
+                terms, chars = _search_terms(query)
+                product_match, product_score = _relevance(
+                    (ProductKnowledge.goods_name, ProductKnowledge.extracted_content), terms, chars
+                )
+                cs_match, cs_score = _relevance(
+                    (CustomerServiceKnowledge.title, CustomerServiceKnowledge.content), terms, chars
+                )
 
                 # 查询产品知识
-                stmt_p = select(ProductKnowledge).where(and_(*product_conditions))\
-                    .order_by(ProductKnowledge.created_at.desc())\
+                stmt_p = select(ProductKnowledge).where(
+                    ProductKnowledge.shop_id == db_shop_id, product_match
+                ).order_by(product_score.desc(), ProductKnowledge.created_at.desc())\
                     .limit(limit)
                 result["product_knowledge"] = list(session.scalars(stmt_p))
 
                 # 查询客服知识
-                stmt_cs = select(CustomerServiceKnowledge).where(and_(*cs_conditions))\
-                    .order_by(CustomerServiceKnowledge.created_at.desc())\
+                stmt_cs = select(CustomerServiceKnowledge).where(
+                    CustomerServiceKnowledge.shop_id == db_shop_id,
+                    CustomerServiceKnowledge.enabled == True,
+                    cs_match,
+                ).order_by(cs_score.desc(), CustomerServiceKnowledge.created_at.desc())\
                     .limit(limit)
                 result["customer_service_knowledge"] = list(session.scalars(stmt_cs))
             else:

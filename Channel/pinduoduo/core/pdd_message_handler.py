@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+from pydantic import ValidationError
+
 from bridge.context import ChannelType, Context, ContextType
 from Channel.pinduoduo.message_rules import Action, effective_action
 from Channel.pinduoduo.pdd_message import PDDChatMessage
@@ -85,6 +87,13 @@ class MessageHandlerMixin:
             )
         except json.JSONDecodeError:
             self.logger.error("invalid websocket JSON message")
+        except ValidationError as exc:
+            fields = ", ".join(
+                ".".join(map(str, error["loc"])) for error in exc.errors()
+            )
+            self.logger.error(
+                f"websocket message validation failed: fields={fields}"
+            )
         except Exception as exc:
             self.logger.error(
                 f"websocket message handling failed: error_type={type(exc).__name__}"
@@ -314,7 +323,7 @@ class MessageHandlerMixin:
             to_user=str(pdd_message.to_user or ""),
             to_uid=str(pdd_message.to_uid or ""),
             nickname=str(pdd_message.nickname or ""),
-            timestamp=pdd_message.timestamp,
+            timestamp=str(pdd_message.timestamp) if pdd_message.timestamp is not None else None,
             user_msg_type=pdd_message.user_msg_type,
             shop_id=str(shop_id),
             user_id=str(user_id),

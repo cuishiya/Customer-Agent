@@ -106,6 +106,22 @@ class KeywordDetectionHandler(BaseHandler):
                     if transfer_result and transfer_result.get('success'):
 
                         self.logger.info(f"会话已成功转接给 {cs_name} ({cs_uid})")
+                        try:
+                            notice_result = await asyncio.to_thread(
+                                sender.send_text,
+                                shop_id,
+                                user_id,
+                                from_uid,
+                                "已为您转接人工客服，请稍等～",
+                            )
+                            if notice_result and notice_result.get('success'):
+                                self.logger.info("已向买家发送转人工提示")
+                            else:
+                                self.logger.warning("转人工成功，但提示消息发送失败")
+                        except Exception as exc:
+                            self.logger.warning(
+                                f"转人工成功，但提示消息发送异常: error_type={type(exc).__name__}"
+                            )
                         return True
                     else:
                         self.logger.error("会话转接失败")

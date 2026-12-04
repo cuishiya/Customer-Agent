@@ -1,5 +1,7 @@
 """Deleting the final account must remove its shop-scoped knowledge."""
 
+import sqlite3
+
 from sqlalchemy import select
 
 from database.db_manager import DatabaseManager
@@ -76,5 +78,21 @@ def test_delete_shop_cascades_knowledge(tmp_path):
         with manager.session_scope() as session:
             assert session.scalar(select(ProductKnowledge).where(ProductKnowledge.shop_id == shop_pk)) is None
             assert session.scalar(select(CustomerServiceKnowledge).where(CustomerServiceKnowledge.shop_id == shop_pk)) is None
+    finally:
+        manager.dispose()
+
+
+def test_deleting_last_account_updates_main_db_file(tmp_path):
+    db_path = tmp_path / "checkpoint.db"
+    manager = DatabaseManager(str(db_path))
+    try:
+        assert manager.add_shop("pinduoduo", "old", "old", None)
+        assert manager.add_account("pinduoduo", "old", "only", "only", "password")
+        with sqlite3.connect(db_path) as connection:
+            assert connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+
+        assert manager.delete_account("pinduoduo", "old", "only")
+        with sqlite3.connect(db_path.as_uri() + "?immutable=1", uri=True) as main_file:
+            assert main_file.execute("SELECT COUNT(*) FROM shops").fetchone()[0] == 0
     finally:
         manager.dispose()
